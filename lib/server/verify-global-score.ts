@@ -8,6 +8,8 @@ import {prepareRaceTrack} from '../game/prepare-race-track.ts';
 import {createShortcutAssessment} from './shortcut-assessment.ts';
 import {createFullRouteWitness} from './full-route-witness.ts';
 import {routeEvidenceGates} from './route-evidence-gates.ts';
+import {createPowerGearExploit} from './power-gear-exploit.ts';
+import {isPowerGearExempt} from './power-gear-exemptions.ts';
 import {createGrassSpeedExploit} from './grass-speed-exploit.ts';
 import {resolvePhysicsEngine,LEGACY_PHYSICS} from '../physics/engine-version.ts';
 import {versionedRouteTables} from '../game/versioned-route-tables.ts';
@@ -31,7 +33,7 @@ export async function verifyGlobalScore(value:unknown,data:NativeDemoData){
  const envelope=createRouteEnvelope(preparedRoute.graph);
  const gates=routeEvidenceGates(track,preparedRoute,raceData);
  const witness=createFullRouteWitness(preparedRoute.graph,gates);
- const grassExploit=createGrassSpeedExploit(car);
+ const grassExploit=createGrassSpeedExploit(car),powerGear=createPowerGearExploit(car);
  let completedInputs=0;
  for(const input of replay.slice(0x722)){
   let result=captureOriginalRaceInput(prepared.session.state.memory,d,input,20,physicsEngine);
@@ -39,7 +41,7 @@ export async function verifyGlobalScore(value:unknown,data:NativeDemoData){
   if(!result.recorded)throw Error('Invalid race recording length');
   prepared.session.originalMemory.writeMemory(prepared.session.state.memory);
   const beforeCar=prepared.session.state.player.driving.car;
-  if(!prepared.session.state.done)grassExploit.observe(beforeCar.engine,beforeCar.grip.surfaces,input);
+  if(!prepared.session.state.done){grassExploit.observe(beforeCar.engine,beforeCar.grip.surfaces,input);powerGear.observe(beforeCar.engine,input);}
   // One captured tick normally advances one frame. Never let a stalled
   // catch-up loop monopolize the server; defer it rather than accept/reject it.
   prepared.session.advanceCaptured({entryStackPointer:0xeee2,incomingSI:0,maxFrames:8});
@@ -68,10 +70,11 @@ export async function verifyGlobalScore(value:unknown,data:NativeDemoData){
  // bounding box of the entire recorded drive, and no full route was proven.
  const fullRoute=witness.result(!!panel.playerTime);
  const bypass=defaultBypass.result(!!panel.playerTime)||(!fullRoute&&envelope.result(!!panel.playerTime));
- const routeAssessment=assessment.result()==='shortcuts_detected'||grassExploit.result()||bypass?'shortcuts_detected':'full_route';
- const assessmentReason=grassExploit.result()?'grass_speed':assessment.reason()||(bypass?'major_route_bypass':'full_route');
  // Legacy hashes stay byte-for-byte identical. New-engine IDs are domain
  // separated so identical controls cannot overwrite a legacy acceptance.
  const identity=Uint8Array.from([...canonicalReplay,...record,...(physicsEngine===LEGACY_PHYSICS?[]:new TextEncoder().encode('\0physics:'+physicsEngine))]);
- return {physicsEngine,record,carCode,ticks:panel.playerTime,replay:canonicalReplay,routeAssessment,assessmentReason,routeEvidence:{gates:witness.progress(),fullRoute,grassUncertain:grassExploit.uncertain(),envelopeBypass:envelope.result(!!panel.playerTime)},trackHash,id:await scoreHash(identity)};
+ const id=await scoreHash(identity),powerGearDetected=powerGear.result()&&!isPowerGearExempt(id);
+ const routeAssessment=assessment.result()==='shortcuts_detected'||grassExploit.result()||powerGearDetected||bypass?'shortcuts_detected':'full_route';
+ const assessmentReason=grassExploit.result()?'grass_speed':powerGearDetected?'power_gear':assessment.reason()||(bypass?'major_route_bypass':'full_route');
+ return {physicsEngine,record,carCode,ticks:panel.playerTime,replay:canonicalReplay,routeAssessment,assessmentReason,routeEvidence:{gates:witness.progress(),fullRoute,grassUncertain:grassExploit.uncertain(),envelopeBypass:envelope.result(!!panel.playerTime)},trackHash,id};
 }
