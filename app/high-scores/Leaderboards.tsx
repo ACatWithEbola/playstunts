@@ -5,9 +5,8 @@ import type {Leaderboard} from '@/lib/server/public-leaderboards';
 import TrackLeaderboard from './TrackLeaderboard';
 import {usePublicSubmissions} from '../usePublicSubmissions';
 import {withPendingTracks} from '@/lib/game/pending-leaderboards';
-import {ORIGINAL_STARTER_TRACKS} from '@/lib/game/original-starter-tracks';
-// VANCOUVR is embedded in the original February 1991 demonstration replay.
-const officialHashes=new Set([...ORIGINAL_STARTER_TRACKS.map(track=>track.sha256),'3068c4fa59d826232dbfc11dd6e7d4aa1fc57d4a195862f09b1d7589e5857020']);
+import {officialTrackHashes} from '@/lib/game/official-track-hashes';
+const officialHashes=new Set(officialTrackHashes);
 export default function Leaderboards(){
  const locale=useWebsiteLocale();
  const {submissions}=usePublicSubmissions();

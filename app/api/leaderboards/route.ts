@@ -1,3 +1,4 @@
+import {officialTrackHashes} from '@/lib/game/official-track-hashes';
 import {env} from 'cloudflare:workers';
 import {GLOBAL_SCORE_RULES} from '@/lib/game/global-score-format';
 import {createTrackLabelCatalog} from '@/lib/server/track-label-catalog';
@@ -25,11 +26,19 @@ export async function GET(request:Request){
   const from=' FROM global_scores s LEFT JOIN shared_tracks t ON t.hash=s.track_hash LEFT JOIN score_tracks m ON m.hash=s.track_hash WHERE '+engineFilter+' AND '+where;
   const params=[GLOBAL_SCORE_RULES,...withdrawnCommunityTracks,...search.params];
   const total=await DB.prepare('SELECT COUNT(DISTINCT s.track_hash) AS tracks'+from).bind(...params).first<{tracks:number}>();
-  const tracks=await DB.prepare('SELECT s.track_hash,MAX(s.created_at) AS updated_at,'+label+' AS name'+from+' GROUP BY s.track_hash ORDER BY '+(sort==='name'?'name COLLATE NOCASE,s.track_hash':'updated_at DESC,s.track_hash')+' LIMIT 13 OFFSET ?').bind(catalog,...params,page*12).all<{track_hash:string;name:string;updated_at:number}>();
-  const selected=tracks.results.slice(0,12),hashes=selected.map(track=>track.track_hash);
+  // Load the complete matching official column once. Only community tracks
+  // consume page slots, including when the directory is searched or sorted.
+  const order=sort==='name'?'name COLLATE NOCASE,s.track_hash':'updated_at DESC,s.track_hash';
+  const directory='SELECT s.track_hash,MAX(s.created_at) AS updated_at,'+label+' AS name'+from;
+  const group=' IN ('+officialTrackHashes.map(()=>'?').join(',')+') GROUP BY s.track_hash ORDER BY '+order;
+  const args=[catalog,...params,...officialTrackHashes];
+  const pageSize=12;
+  const official=page===0?(await DB.prepare(directory+' AND s.track_hash'+group).bind(...args).all<{track_hash:string}>()).results:[];
+  const community=(await DB.prepare(directory+' AND s.track_hash NOT'+group+' LIMIT ? OFFSET ?').bind(...args,pageSize+1,page*pageSize).all<{track_hash:string}>()).results;
+  const selected=[...official,...community.slice(0,pageSize)],hashes=selected.map(track=>track.track_hash);
   const rows=hashes.length?await DB.prepare("SELECT s.id,s.track_hash,s.car_code,s.ticks,s.record,s.created_at,s.route_assessment,COALESCE((SELECT physics_engine FROM race_engines e WHERE e.id=s.id),'ms-1990') AS physics_engine,(SELECT assessment_reason FROM shared_replays r WHERE r.id=s.id) AS assessment_reason,COALESCE(t.name,m.name) AS track_name,EXISTS(SELECT 1 FROM shared_replays r WHERE r.id=s.id) AS has_replay FROM global_scores s LEFT JOIN shared_tracks t ON t.hash=s.track_hash LEFT JOIN score_tracks m ON m.hash=s.track_hash WHERE "+engineFilter+' AND s.rules=? AND s.track_hash IN ('+hashes.map(()=>'?').join(',')+') ORDER BY s.track_hash,s.ticks,s.created_at,s.id').bind(GLOBAL_SCORE_RULES,...hashes).all<PublicScoreRow>():{results:[]};
   const mapped=new Map(publicLeaderboards(rows.results,bundled,engine).map(board=>[board.hash,board])),boards=selected.map(track=>mapped.get(track.track_hash)).filter(Boolean);
   const summary=await DB.prepare('SELECT COUNT(DISTINCT track_hash) AS tracks,COUNT(*) AS scores,SUM(EXISTS(SELECT 1 FROM shared_replays r WHERE r.id=s.id)) AS replays FROM ('+(engine?engineScopedRanking(combinedCarScoresSQL,engine):combinedCarScoresSQL)+') s WHERE rules=? AND track_hash NOT IN ('+withdrawnCommunityTracks.map(()=>'?').join(',')+')').bind(GLOBAL_SCORE_RULES,...withdrawnCommunityTracks).first<{tracks:number;scores:number;replays:number}>();
-  return Response.json({boards,checkedAt:Date.now(),totalTracks:total?.tracks??0,hasMore:tracks.results.length>12,page,summary},{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+  return Response.json({boards,checkedAt:Date.now(),totalTracks:total?.tracks??0,hasMore:community.length>pageSize,page,summary},{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
  }catch(error){console.error('Leaderboard directory unavailable',error);return Response.json({error:'High scores are temporarily unavailable. Please try again.'},{status:503,headers:{'Cache-Control':'no-store'}});}
 }
