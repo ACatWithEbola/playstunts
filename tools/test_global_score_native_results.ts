@@ -129,7 +129,7 @@ test('local scores restore distinct slower runs under the same name without read
  const client=await createGlobalScoreClient({async all(){return [...saved.values()];},async put(file){saved.set(file.key,file);}},async()=>{throw Error('Local table must never request the public board');});
  const privateFiles=new Map<string,NativeStoredFile>();
  const local=await createNativeFileStore(new Map([[nativeFileKey('','TEST','.TRK'),async()=>Uint8Array.from(proof.replay.slice(24,0x722))]]),{async all(){return [...privateFiles.values()];},async put(file){privateFiles.set(file.key,file);}});
- const files=createGlobalScoreFileStore(local,client,()=>undefined),restored=await files.read('','TEST','.HIG');
+ const files=createGlobalScoreFileStore(local,client,()=>undefined,()=> 'ms-1990'),restored=await files.read('','TEST','.HIG');
  assert.deepEqual(Array.from(restored.slice(0,52)),proof.record);assert.deepEqual(Array.from(restored.slice(52,104)),slower.record);
  assert.deepEqual(await local.read('','TEST','.HIG'),restored,'Restored table is persisted privately');
  await files.write('','TEST','.HIG',restored);assert.deepEqual(await local.read('','TEST','.HIG'),restored);

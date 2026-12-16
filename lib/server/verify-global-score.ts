@@ -41,11 +41,13 @@ export async function verifyGlobalScore(value:unknown,data:NativeDemoData){
   if(!result.recorded)throw Error('Invalid race recording length');
   prepared.session.originalMemory.writeMemory(prepared.session.state.memory);
   const beforeCar=prepared.session.state.player.driving.car;
-  if(!prepared.session.state.done){grassExploit.observe(beforeCar.engine,beforeCar.grip.surfaces,input);powerGear.observe(beforeCar.engine,input);}
+  const observePower=!prepared.session.state.done;
+  if(observePower)grassExploit.observe(beforeCar.engine,beforeCar.grip.surfaces,input);
   // One captured tick normally advances one frame. Never let a stalled
   // catch-up loop monopolize the server; defer it rather than accept/reject it.
   prepared.session.advanceCaptured({entryStackPointer:0xeee2,incomingSI:0,maxFrames:8});
   const carState=prepared.session.state.player.driving.car;
+  if(observePower)powerGear.observe(beforeCar.engine,input,carState.engine);
   defaultBypass.observe(carState.pose.position);envelope.observe(carState.pose.position);
   if(!prepared.session.state.done){assessment.observe(carState.pose.position,carState.grip.surfaces);witness.observe(carState.pose.position,carState.grip.surfaces);}
   completedInputs++;if(prepared.session.state.player.driving.car.grip.crash===3)break;
